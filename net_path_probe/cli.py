@@ -65,6 +65,19 @@ def format_single_report(rep: dict[str, Any]) -> str:
         else:
             lines.append(f"QUIC/UDP:{quic['port']} FAIL (0/{quic['sent']}, {quic.get('error')})")
 
+    qref = rep.get("quic_ref")
+    if qref is not None:
+        if qref.get("ok"):
+            lines.append(
+                f"QUIC-Ref: {qref.get('target')} OK ({qref['received']}/{qref['sent']}, avg={_fmt_ms(qref.get('avg_ms'))}) "
+                "| path UDP works"
+            )
+        else:
+            lines.append(
+                f"QUIC-Ref: {qref.get('target')} FAIL (0/{qref['sent']}, {qref.get('error')}) "
+                "| path-level UDP drop confirmed"
+            )
+
     mtu = rep.get("mtu")
     if mtu is not None:
         lines.append(f"PathMTU: {mtu['mtu']} bytes" if mtu.get("ok") else f"PathMTU: FAIL ({mtu.get('note')})")
@@ -112,6 +125,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-icmp", action="store_true", help="Skip ICMP ping probe")
     parser.add_argument("--no-tls", action="store_true", help="Skip TLS handshake (TCP connect only)")
     parser.add_argument("--no-quic", action="store_true", help="Skip RFC 9000 QUIC/UDP probe")
+    parser.add_argument(
+        "--quic-ref",
+        default="auto",
+        help="Secondary QUIC endpoint (ip[:port]) cross-checked when target QUIC fails (default: auto = 1.1.1.1:443 / 8.8.8.8:443)",
+    )
+    parser.add_argument("--no-quic-ref", action="store_true", help="Disable secondary QUIC endpoint cross-check")
     parser.add_argument("--json", action="store_true", help="Output JSON")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 
@@ -129,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
             do_tls=not args.no_tls,
             do_quic=not args.no_quic,
             do_mtu=args.mtu,
+            quic_ref=None if args.no_quic_ref else args.quic_ref,
         )
         for t in args.targets
     ]
@@ -140,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(format_compare_table(reports))
 
-    bad = {"UNREACHABLE", "DNS_FAILED", "UDP_PATH_FILTERED", "TCP_TLS_DEGRADED"}
+    bad = {"UNREACHABLE", "DNS_FAILED", "UDP_PATH_FILTERED", "UDP_TARGET_NO_REPLY", "TCP_TLS_DEGRADED"}
     return 0 if all(r["verdict"]["code"] not in bad for r in reports) else 2
 
 

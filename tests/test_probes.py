@@ -160,6 +160,26 @@ class PingTcpDiagnoseTests(unittest.TestCase):
             "ICMP_BLOCKED_SERVICE_UP",
         )
 
+    def test_diagnose_quic_ref_distinguishes_target_rate_limit_from_path_filter(self) -> None:
+        base = {
+            "host": "edge.example.com",
+            "port": 443,
+            "ip": "203.0.113.10",
+            "icmp": {"ok": True, "sent": 3, "received": 3, "loss_pct": 0.0, "min_ms": 15.0, "avg_ms": 16.0, "max_ms": 17.0},
+            "tcp_tls": {"tcp_ok": True, "tcp_ms": 20.0, "tls_ok": True, "tls_ms": 40.0},
+            "quic_udp": {"ok": False, "port": 443, "sent": 3, "received": 0, "loss_pct": 100.0, "error": "TimeoutError"},
+        }
+        # Secondary QUIC reference responds -> target-only issue (no QUIC or rate-limiting), NOT path-wide UDP drop
+        rep_target = dict(base, quic_ref={"ok": True, "target": "1.1.1.1:443", "sent": 2, "received": 2, "avg_ms": 18.2})
+        self.assertEqual(diagnose(rep_target)["code"], "UDP_TARGET_NO_REPLY")
+        rep_target["verdict"] = diagnose(rep_target)
+        self.assertIn("QUIC-Ref: 1.1.1.1:443 OK", format_single_report(rep_target))
+
+        # Secondary QUIC reference also drops -> confirmed path-level UDP/QUIC filtering
+        rep_path = dict(base, quic_ref={"ok": False, "target": "1.1.1.1:443", "sent": 2, "received": 0, "error": "TimeoutError"})
+        self.assertEqual(diagnose(rep_path)["code"], "UDP_PATH_FILTERED")
+        self.assertIn("confirmed path-level", diagnose(rep_path)["summary"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -260,6 +260,7 @@ def diagnose(report: dict[str, Any]) -> dict[str, str]:
     icmp = report.get("icmp")
     tcp = report.get("tcp_tls")
     quic = report.get("quic_udp")
+    quic_ref = report.get("quic_ref")
 
     icmp_ok = bool(icmp and icmp.get("ok"))
     tcp_ok = bool(tcp and tcp.get("tcp_ok"))
@@ -272,6 +273,24 @@ def diagnose(report: dict[str, Any]) -> dict[str, str]:
             "summary": "Host unreachable across ICMP, TCP, and UDP (outage, firewall drop, or route blackhole).",
         }
     if quic is not None and not quic_ok and (icmp_ok or tcp_ok):
+        if quic_ref is not None and quic_ref.get("ok"):
+            return {
+                "code": "UDP_TARGET_NO_REPLY",
+                "summary": (
+                    f"Target UDP/QUIC:{quic.get('port')} got 0/{quic.get('sent')} replies, "
+                    f"while reference QUIC endpoint {quic_ref.get('target')} responded ({quic_ref.get('avg_ms')} ms): "
+                    "target may not serve QUIC on this port or is rate-limiting UDP amplification."
+                ),
+            }
+        if quic_ref is not None and not quic_ref.get("ok"):
+            return {
+                "code": "UDP_PATH_FILTERED",
+                "summary": (
+                    f"ICMP/TCP reachable, but UDP/QUIC:{quic.get('port')} got 0/{quic.get('sent')} replies "
+                    f"and reference QUIC endpoint {quic_ref.get('target')} also got 0/{quic_ref.get('sent')} "
+                    "(confirmed path-level UDP/QUIC filtering or firewall drop)."
+                ),
+            }
         return {
             "code": "UDP_PATH_FILTERED",
             "summary": f"ICMP/TCP reachable, but UDP/QUIC:{quic.get('port')} got 0/{quic.get('sent')} replies (ISP UDP filtering, firewall drop, or service not listening on UDP).",
@@ -297,6 +316,21 @@ def diagnose(report: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _resolve_quic_ref(resolved_ip: str, quic_ref: str | None) -> tuple[str, int] | None:
+    if quic_ref is None or quic_ref.lower() in ("none", "off", ""):
+        return None
+    if quic_ref == "auto":
+        return ("8.8.8.8", 443) if resolved_ip == "1.1.1.1" else ("1.1.1.1", 443)
+    ref_host, ref_port = quic_ref.strip(), 443
+    if ":" in ref_host and not is_ip_literal(ref_host):
+        h_part, p_part = ref_host.rsplit(":", 1)
+        if p_part.isdigit():
+            ref_host, ref_port = h_part, int(p_part)
+    if ref_host == resolved_ip:
+        return None
+    return (ref_host, ref_port)
+
+
 def run_probe(
     target: str,
     *,
@@ -310,6 +344,7 @@ def run_probe(
     do_tls: bool = True,
     do_quic: bool = True,
     do_mtu: bool = False,
+    quic_ref: str | None = "auto",
 ) -> dict[str, Any]:
     host = target.strip()
     if "://" in host:
@@ -348,6 +383,16 @@ def run_probe(
     report["icmp"] = probe_icmp(resolved_ip, count=count, timeout=timeout, bind_ip=bind_ip) if do_icmp else None
     report["tcp_tls"] = probe_tcp_tls(host, resolved_ip, port=port, sni=sni, timeout=timeout, do_tls=do_tls, bind_ip=bind_ip)
     report["quic_udp"] = probe_quic_udp(resolved_ip, port=port, count=count, timeout=timeout, bind_ip=bind_ip) if do_quic else None
+    report["quic_ref"] = None
+    if do_quic and report["quic_udp"] and not report["quic_udp"]["ok"] and (
+        (report["icmp"] and report["icmp"]["ok"]) or (report["tcp_tls"] and report["tcp_tls"]["tcp_ok"])
+    ):
+        ref = _resolve_quic_ref(resolved_ip, quic_ref)
+        if ref is not None:
+            ref_ip, ref_port = ref
+            ref_res = probe_quic_udp(ref_ip, port=ref_port, count=min(count, 2), timeout=timeout, bind_ip=bind_ip)
+            ref_res["target"] = f"{ref_ip}:{ref_port}"
+            report["quic_ref"] = ref_res
     report["mtu"] = probe_mtu(resolved_ip, timeout=min(timeout, 2.0), bind_ip=bind_ip) if do_mtu else None
     report["verdict"] = diagnose(report)
     return report

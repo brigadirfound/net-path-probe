@@ -49,7 +49,8 @@ Verdict: [HEALTHY_ALL] All probed layers (DNS, ICMP, TCP/TLS, QUIC/UDP) responde
 | Verdict | Meaning |
 | :--- | :--- |
 | `HEALTHY_ALL` | DNS, ICMP, TCP/TLS, and QUIC/UDP all responded cleanly |
-| `UDP_PATH_FILTERED` | ICMP/TCP reachable, but UDP/QUIC got `0/N` replies |
+| `UDP_PATH_FILTERED` | ICMP/TCP reachable, but both target and reference QUIC endpoint (`--quic-ref`) got `0/N` UDP replies |
+| `UDP_TARGET_NO_REPLY` | Target QUIC/UDP got `0/N`, while secondary reference QUIC endpoint (`1.1.1.1:443` / `8.8.8.8:443`) answered (target not serving QUIC or rate-limiting UDP amplification) |
 | `ICMP_BLOCKED_SERVICE_UP` | ICMP blocked on path/firewall while TCP/UDP services respond |
 | `TCP_TLS_DEGRADED` | TCP connected, but TLS handshake failed |
 | `CERT_EXPIRING_SOON` | Transport healthy, TLS certificate expires in `<= 14` days |
